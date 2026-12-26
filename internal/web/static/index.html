@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>epd-todo · 墨水屏待办看板</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>epd-todo</h1>
+      <span class="subtitle">墨水屏待办看板</span>
+    </div>
+    <div class="status-pills">
+      <span id="pill-sync" class="pill">加载中</span>
+      <span id="pill-device" class="pill pill-muted">NRF_EPD_9D05</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="todo">Todo 预览与调参</button>
+    <button class="tab" data-tab="settings">同步与设备配置</button>
+    <button class="tab" data-tab="custom">自定义图片推送</button>
+  </nav>
+
+  <main class="container">
+    <section id="tab-todo" class="panel active">
+      <div class="grid-two">
+        <div class="card">
+          <div class="card-head">
+            <h2>实时画面预览</h2>
+            <button id="btn-refresh-preview" class="btn btn-secondary btn-sm">刷新预览</button>
+          </div>
+          <div class="preview-frame">
+            <img id="todo-preview" alt="墨水屏实时预览" />
+          </div>
+          <p class="hint">预览图经过实际亮度/对比度/抖动和三色量化处理，与墨水屏最终下发像素一致。</p>
+          <div class="btn-row">
+            <button id="btn-push-now" class="btn btn-primary">立即同步并推送</button>
+            <button id="btn-ble-test" class="btn btn-secondary">测试蓝牙连接</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>画面调参（Todo 模式）</h2>
+          <div class="form-grid">
+            <label>画布尺寸
+              <select id="todo-size">
+                <option value="400x300">4.2寸 (400×300)</option>
+                <option value="800x480">7.5寸 (800×480)</option>
+                <option value="648x480">5.83寸 (648×480)</option>
+              </select>
+            </label>
+            <label>颜色模式
+              <select id="todo-color">
+                <option value="BWR">三色 (黑白红)</option>
+                <option value="BW">黑白</option>
+              </select>
+            </label>
+            <label>抖动算法
+              <select id="todo-dither">
+                <option value="none">无抖动（文字推荐）</option>
+                <option value="floydSteinberg">Floyd-Steinberg</option>
+                <option value="atkinson">Atkinson</option>
+                <option value="bayer">Bayer (8×8)</option>
+                <option value="stucki">Stucki</option>
+                <option value="jarvis">Jarvis-Judice-Ninke</option>
+              </select>
+            </label>
+            <label>抖动强度 <span id="val-todo-strength" class="range-val">1.0</span>
+              <input id="todo-strength" type="range" min="0" max="2" step="0.1" value="1.0" />
+            </label>
+            <label>亮度 <span id="val-todo-brightness" class="range-val">1.0</span>
+              <input id="todo-brightness" type="range" min="0.5" max="1.5" step="0.05" value="1.0" />
+            </label>
+            <label>对比度 <span id="val-todo-contrast" class="range-val">1.0</span>
+              <input id="todo-contrast" type="range" min="0.5" max="2.0" step="0.05" value="1.0" />
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="btn-save-tune" class="btn btn-primary">保存 Todo 调参</button>
+            <button id="btn-reset-tune" class="btn btn-secondary">恢复默认</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="panel">
+      <div class="grid-two">
+        <div class="card">
+          <h2>Vikunja 数据源</h2>
+          <div class="form-stack">
+            <label>Vikunja 服务地址
+              <input id="cfg-vikunja-url" type="url" placeholder="https://todo.example.com" />
+            </label>
+            <label>API Token（Bearer tk_...）
+              <input id="cfg-vikunja-token" type="password" placeholder="tk_..." autocomplete="off" />
+            </label>
+            <div class="project-header">
+              <span>显示项目过滤（不勾选则显示全部项目）</span>
+              <button id="btn-load-projects" class="btn btn-secondary btn-sm">加载项目列表</button>
+            </div>
+            <div id="project-list" class="project-list">
+              <span class="muted">点击“加载项目列表”从 Vikunja 拉取项目</span>
+            </div>
+            <div class="form-row-2">
+              <label>最多显示条数
+                <input id="cfg-max-tasks" type="number" min="1" max="20" value="8" />
+              </label>
+              <label>轮询间隔（分钟）
+                <input id="cfg-poll-min" type="number" min="1" max="1440" value="15" />
+              </label>
+            </div>
+            <label class="switch-row">
+              <input id="cfg-auto-sync" type="checkbox" checked />
+              <span>启用后台自动同步（内容变更或零点跨天时自动推送）</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>蓝牙设备与系统配置</h2>
+          <div class="form-stack">
+            <label>BLE 广播设备名
+              <input id="cfg-dev-name" type="text" placeholder="NRF_EPD_9D05" />
+            </label>
+            <label>BLE MAC 地址（可选，留空按设备名匹配）
+              <input id="cfg-dev-mac" type="text" placeholder="A0:A3:B8:2D:9D:05" />
+            </label>
+            <div class="form-row-2">
+              <label>Flash 图片槽位（-1 为不使用）
+                <input id="cfg-slot" type="number" min="-1" max="15" value="0" />
+              </label>
+              <label>HTTP 监听地址（重启生效）
+                <input id="cfg-listen" type="text" placeholder="127.0.0.1:8080" />
+              </label>
+            </div>
+            <label>自定义字体路径（可选，留空自动识别系统中文字体）
+              <input id="cfg-font-path" type="text" placeholder="例如 C:\Windows\Fonts\msyh.ttc" />
+            </label>
+            <div class="btn-row">
+              <button id="btn-save-config" class="btn btn-primary">保存全部配置</button>
+              <button id="btn-refresh-holidays" class="btn btn-secondary">更新节假日缓存</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-custom" class="panel">
+      <div class="grid-two">
+        <div class="card">
+          <h2>自定义图片上传与裁剪</h2>
+          <p class="hint">此页面仅用于临时向墨水屏推送单张图片，<strong>不会修改</strong> Todo 模式调参或自动同步开关。</p>
+          <div class="form-stack">
+            <input id="custom-file" type="file" accept="image/*" />
+            <div class="crop-preview-wrap">
+              <canvas id="custom-crop-canvas" width="400" height="300"></canvas>
+            </div>
+            <div class="form-row-4">
+              <label>裁剪 X<input id="crop-x" type="number" min="0" value="0" /></label>
+              <label>裁剪 Y<input id="crop-y" type="number" min="0" value="0" /></label>
+              <label>宽 W<input id="crop-w" type="number" min="0" value="0" /></label>
+              <label>高 H<input id="crop-h" type="number" min="0" value="0" /></label>
+            </div>
+            <button id="btn-crop-reset" class="btn btn-secondary btn-sm">自动居中适配 4:3 裁剪</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>图片处理参数（独立于 Todo）</h2>
+          <div class="form-grid">
+            <label>画布尺寸
+              <select id="custom-size">
+                <option value="400x300">4.2寸 (400×300)</option>
+                <option value="800x480">7.5寸 (800×480)</option>
+                <option value="648x480">5.83寸 (648×480)</option>
+              </select>
+            </label>
+            <label>颜色模式
+              <select id="custom-color">
+                <option value="BWR">三色 (黑白红)</option>
+                <option value="BW">黑白</option>
+              </select>
+            </label>
+            <label>抖动算法
+              <select id="custom-dither">
+                <option value="floydSteinberg">Floyd-Steinberg</option>
+                <option value="atkinson">Atkinson</option>
+                <option value="bayer">Bayer (8×8)</option>
+                <option value="stucki">Stucki</option>
+                <option value="jarvis">Jarvis-Judice-Ninke</option>
+                <option value="none">无抖动</option>
+              </select>
+            </label>
+            <label>抖动强度 <span id="val-custom-strength" class="range-val">1.0</span>
+              <input id="custom-strength" type="range" min="0" max="2" step="0.1" value="1.0" />
+            </label>
+            <label>亮度 <span id="val-custom-brightness" class="range-val">1.0</span>
+              <input id="custom-brightness" type="range" min="0.5" max="1.5" step="0.05" value="1.0" />
+            </label>
+            <label>对比度 <span id="val-custom-contrast" class="range-val">1.2</span>
+              <input id="custom-contrast" type="range" min="0.5" max="2.0" step="0.05" value="1.2" />
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="btn-push-custom" class="btn btn-primary">推送图片到墨水屏</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card status-card">
+      <div class="card-head">
+        <h2>运行状态与日志</h2>
+        <span id="toast" class="toast"></span>
+      </div>
+      <div id="status-summary" class="status-grid"></div>
+      <pre id="log-box" class="log-box"></pre>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
