@@ -1,6 +1,6 @@
 *.exe
-/nrf-epd-ink
-/nrf-epd-ink-linux
+/epd-todo
+/epd-todo-linux
 config.json
 state.json
 /data/

@@ -1,4 +1,4 @@
-module nrf-epd-todo
+module epd-todo
 
 go 1.27
 

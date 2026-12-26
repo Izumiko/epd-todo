@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"nrf-epd-todo/internal/render"
+	"epd-todo/internal/render"
 )
 
 const (

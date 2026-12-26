@@ -10,8 +10,8 @@ import (
 	"os"
 	"time"
 
-	"nrf-epd-todo/internal/ble"
-	"nrf-epd-todo/internal/render"
+	"epd-todo/internal/ble"
+	"epd-todo/internal/render"
 )
 
 func main() {
