@@ -117,6 +117,11 @@ func (c *Client) TestConnection(ctx context.Context, deviceName, deviceAddr stri
 	}
 	defer sess.close()
 
+	effMTU := sess.effectiveMTU()
+	sess.notifyMu.Lock()
+	sess.info.EffectiveMTU = effMTU
+	sess.notifyMu.Unlock()
+
 	return sess.snapshotInfo(), sess.firstErr()
 }
 
@@ -245,15 +250,38 @@ func (c *Client) openSession(ctx context.Context, deviceName, deviceAddr string)
 		return nil, err
 	}
 
-	dev, err := bluetooth.DefaultAdapter.Connect(result.Address, bluetooth.ConnectionParams{})
-	if err != nil {
-		return nil, fmt.Errorf("connect %s (%s): %w", result.LocalName(), result.Address.String(), err)
+	dispName := strings.TrimSpace(result.LocalName())
+	if dispName == "" {
+		dispName = strings.TrimSpace(deviceName)
+	}
+
+	connParams := bluetooth.ConnectionParams{
+		ConnectionTimeout: bluetooth.NewDuration(35 * time.Second),
+	}
+	var dev bluetooth.Device
+	var connErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		dev, connErr = bluetooth.DefaultAdapter.Connect(result.Address, connParams)
+		if connErr == nil {
+			break
+		}
+		if attempt == 0 {
+			if err := sleepCtx(ctx, time.Second); err != nil {
+				return nil, connErr
+			}
+		}
+	}
+	if connErr != nil {
+		return nil, fmt.Errorf("connect %s (%s): %w", dispName, result.Address.String(), connErr)
 	}
 
 	sess := &bleSession{
 		dev: dev,
 		info: DeviceInfo{
-			Name:             result.LocalName(),
+			Name:             dispName,
 			Address:          result.Address.String(),
 			MTU:              20,
 			InterleavedCount: 10,
