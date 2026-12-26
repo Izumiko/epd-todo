@@ -14,14 +14,17 @@ import (
 
 // Client manages serialized on-demand BLE sessions with the EPD display.
 type Client struct {
-	mu         sync.Mutex
-	enableOnce sync.Once
-	enableErr  error
+	mu              sync.Mutex
+	enableOnce      sync.Once
+	enableErr       error
+	postRefreshWait time.Duration
 }
 
 // NewClient creates a new BLE EPD client.
 func NewClient() *Client {
-	return &Client{}
+	return &Client{
+		postRefreshWait: 25 * time.Second,
+	}
 }
 
 func (c *Client) ensureAdapter() error {
@@ -165,39 +168,52 @@ func (c *Client) PushImage(
 	}
 
 	mtu := sess.effectiveMTU()
-	intl := info.InterleavedCount
-	if intl <= 0 {
-		intl = 10
+	bwPkts := BuildImagePackets(bwPlane, true, mtu, info.RLESupport)
+	var redPkts [][]byte
+	if len(redPlane) > 0 {
+		redPkts = BuildImagePackets(redPlane, false, mtu, info.RLESupport)
 	}
 
-	if err := sess.streamPackets(ctx, BuildImagePackets(bwPlane, true, mtu, info.RLESupport), intl); err != nil {
-		return info, fmt.Errorf("send BW plane: %w", err)
+	sess.notifyMu.Lock()
+	sess.info.EffectiveMTU = mtu
+	sess.info.PacketsSent = len(bwPkts) + len(redPkts)
+	sess.notifyMu.Unlock()
+
+	if err := sess.streamPackets(ctx, bwPkts); err != nil {
+		return sess.snapshotInfo(), fmt.Errorf("send BW plane: %w", err)
 	}
-	if len(redPlane) > 0 {
-		if err := sess.streamPackets(ctx, BuildImagePackets(redPlane, false, mtu, info.RLESupport), intl); err != nil {
-			return info, fmt.Errorf("send Red plane: %w", err)
+	if len(redPkts) > 0 {
+		if err := sess.streamPackets(ctx, redPkts); err != nil {
+			return sess.snapshotInfo(), fmt.Errorf("send Red plane: %w", err)
 		}
 	}
 	if err := sess.firstErr(); err != nil {
-		return info, err
+		return sess.snapshotInfo(), err
 	}
 
 	if err := sleepCtx(ctx, 300*time.Millisecond); err != nil {
-		return info, err
+		return sess.snapshotInfo(), err
 	}
 
 	if info.SlotCount > 0 && slot >= 0 && slot < info.SlotCount {
 		if _, err := sess.cmdChar.Write([]byte{cmdSetSlot, 0x01, byte(slot)}); err != nil {
-			return info, fmt.Errorf("activate slot %d: %w", slot, err)
+			return sess.snapshotInfo(), fmt.Errorf("activate slot %d: %w", slot, err)
 		}
 	}
 
 	if _, err := sess.cmdChar.Write([]byte{cmdRefresh}); err != nil {
-		return info, fmt.Errorf("send REFRESH: %w", err)
+		return sess.snapshotInfo(), fmt.Errorf("send REFRESH: %w", err)
 	}
 
-	// Give notifications a brief window to report any immediate error after REFRESH.
-	_ = sleepCtx(ctx, 150*time.Millisecond)
+	// Keep the BLE link alive while the 3-color panel finishes its refresh waveform;
+	// disconnecting too early triggers on_disconnect() -> sleep() + EPD_EN_PIN LOW.
+	wait := c.postRefreshWait
+	if wait <= 0 {
+		wait = 25 * time.Second
+	}
+	if err := sleepCtx(ctx, wait); err != nil {
+		return sess.snapshotInfo(), err
+	}
 	return sess.snapshotInfo(), sess.firstErr()
 }
 
@@ -355,8 +371,7 @@ func (s *bleSession) effectiveMTU() int {
 	return mtu
 }
 
-func (s *bleSession) streamPackets(ctx context.Context, pkts [][]byte, intl int) error {
-	rem := intl
+func (s *bleSession) streamPackets(ctx context.Context, pkts [][]byte) error {
 	for _, pkt := range pkts {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -364,16 +379,8 @@ func (s *bleSession) streamPackets(ctx context.Context, pkts [][]byte, intl int)
 		if err := s.firstErr(); err != nil {
 			return err
 		}
-		if rem > 0 {
-			if _, err := s.cmdChar.WriteWithoutResponse(pkt); err != nil {
-				return err
-			}
-			rem--
-		} else {
-			if _, err := s.cmdChar.Write(pkt); err != nil {
-				return err
-			}
-			rem = intl
+		if _, err := s.cmdChar.Write(pkt); err != nil {
+			return err
 		}
 	}
 	return nil

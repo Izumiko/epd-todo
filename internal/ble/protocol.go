@@ -32,6 +32,8 @@ type DeviceInfo struct {
 	Version          string   `json:"version"`
 	RawConfigHex     string   `json:"raw_config_hex"`
 	MTU              int      `json:"mtu"`
+	EffectiveMTU     int      `json:"effective_mtu"`
+	PacketsSent      int      `json:"packets_sent"`
 	InterleavedCount int      `json:"interleaved_count"`
 	BatteryMv        int      `json:"battery_mv"`
 	BatteryPct       int      `json:"battery_pct"`

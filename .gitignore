@@ -1,4 +1,5 @@
 *.exe
+*.exe~
 /epd-todo
 /epd-todo-linux
 config.json

@@ -307,7 +307,11 @@ func (s *Service) SyncAndPush(ctx context.Context, force bool) error {
 		}
 		st.LastError = ""
 	})
-	s.addLog("INFO", fmt.Sprintf("已推送最新待办到墨水屏（待办 %d 项，MTU=%d）", len(tasks), info.MTU))
+	mtu := info.EffectiveMTU
+	if mtu == 0 {
+		mtu = info.MTU
+	}
+	s.addLog("INFO", fmt.Sprintf("已推送最新待办到墨水屏（待办 %d 项，MTU=%d，共 %d 包）", len(tasks), mtu, info.PacketsSent))
 	return nil
 }
 
