@@ -1,6 +1,8 @@
 package config
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -47,6 +49,7 @@ func TestStore_SaveAndReload(t *testing.T) {
 	want := DefaultConfig()
 	want.VikunjaURL = "https://todo.example.com/"
 	want.VikunjaToken = "tk_abc123"
+	want.ProxyURL = "http://127.0.0.1:7890"
 	want.ProjectIDs = []int64{2, 5}
 	want.PollIntervalMinutes = 10
 	want.AutoSync = false
@@ -76,7 +79,7 @@ func TestStore_SaveAndReload(t *testing.T) {
 	if got.VikunjaURL != "https://todo.example.com" {
 		t.Fatalf("VikunjaURL = %q, want trimmed trailing slash", got.VikunjaURL)
 	}
-	if got.VikunjaToken != "tk_abc123" || len(got.ProjectIDs) != 2 || got.ProjectIDs[1] != 5 {
+	if got.VikunjaToken != "tk_abc123" || got.ProxyURL != "http://127.0.0.1:7890" || len(got.ProjectIDs) != 2 || got.ProjectIDs[1] != 5 {
 		t.Fatalf("unexpected reloaded config: %+v", got)
 	}
 	if got.AutoSync {
@@ -128,6 +131,14 @@ func TestStore_ValidationErrors(t *testing.T) {
 			name:   "invalid max tasks",
 			mutate: func(c *Config) { c.MaxTasks = 0 },
 		},
+		{
+			name:   "invalid proxy scheme",
+			mutate: func(c *Config) { c.ProxyURL = "ftp://127.0.0.1:21" },
+		},
+		{
+			name:   "invalid proxy missing host",
+			mutate: func(c *Config) { c.ProxyURL = "http://" },
+		},
 	}
 
 	for _, tc := range cases {
@@ -138,5 +149,33 @@ func TestStore_ValidationErrors(t *testing.T) {
 				t.Fatalf("expected validation error for %s, got nil", tc.name)
 			}
 		})
+	}
+
+	// Valid socks5 proxy should succeed
+	socks := DefaultConfig()
+	socks.ProxyURL = "socks5://127.0.0.1:7891"
+	if err := store.SaveConfig(socks); err != nil {
+		t.Fatalf("valid socks5 proxy rejected: %v", err)
+	}
+}
+
+func TestNewHTTPClient_RoutesViaProxy(t *testing.T) {
+	var proxiedTarget string
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxiedTarget = r.URL.String()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("proxied-ok"))
+	}))
+	defer proxySrv.Close()
+
+	client := NewHTTPClient(proxySrv.URL, 5*time.Second)
+	resp, err := client.Get("http://example.invalid/api/v1/projects")
+	if err != nil {
+		t.Fatalf("client.Get via proxy err: %v", err)
+	}
+	resp.Body.Close()
+
+	if proxiedTarget != "http://example.invalid/api/v1/projects" {
+		t.Fatalf("proxiedTarget = %q, want http://example.invalid/api/v1/projects", proxiedTarget)
 	}
 }

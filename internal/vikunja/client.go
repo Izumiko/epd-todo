@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const perPage = 100
+const perPage = 50
 
 // Project represents a Vikunja project.
 type Project struct {
@@ -110,9 +110,9 @@ func (c *Client) ListOpenTasks(ctx context.Context, projectIDs []int64, now time
 	}
 
 	var tasks []Task
-	filter := url.QueryEscape("done=false")
+	filter := strings.ReplaceAll(url.QueryEscape("done = false"), "+", "%20")
 	for page := 1; ; page++ {
-		u := fmt.Sprintf("%s/api/v1/tasks/all?filter=%s&per_page=%d&page=%d", c.baseURL, filter, perPage, page)
+		u := fmt.Sprintf("%s/api/v1/tasks?filter=%s&per_page=%d&page=%d", c.baseURL, filter, perPage, page)
 		var batch []rawTask
 		totalPages, err := c.getJSON(ctx, u, &batch)
 		if err != nil {

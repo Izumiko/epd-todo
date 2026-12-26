@@ -34,7 +34,7 @@ type Server struct {
 	store      *config.Store
 	sched      *scheduler.Service
 	holidays   *holiday.Service
-	projectsFn func(ctx context.Context, baseURL, token string) ([]vikunja.Project, error)
+	projectsFn func(ctx context.Context, baseURL, token, proxyURL string) ([]vikunja.Project, error)
 }
 
 // NewServer constructs a web Server.
@@ -42,7 +42,7 @@ func NewServer(
 	store *config.Store,
 	sched *scheduler.Service,
 	holidays *holiday.Service,
-	projectsFn func(ctx context.Context, baseURL, token string) ([]vikunja.Project, error),
+	projectsFn func(ctx context.Context, baseURL, token, proxyURL string) ([]vikunja.Project, error),
 ) *Server {
 	return &Server{
 		store:      store,
@@ -107,6 +107,10 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	if token == "" {
 		token = cfg.VikunjaToken
 	}
+	proxyURL := strings.TrimSpace(r.URL.Query().Get("proxy"))
+	if proxyURL == "" {
+		proxyURL = cfg.ProxyURL
+	}
 	if baseURL == "" || token == "" {
 		writeError(w, http.StatusBadRequest, "请先填写 Vikunja 地址和 API Token")
 		return
@@ -115,7 +119,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "projects loader unavailable")
 		return
 	}
-	projects, err := s.projectsFn(r.Context(), baseURL, token)
+	projects, err := s.projectsFn(r.Context(), baseURL, token, proxyURL)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "加载 Vikunja 项目失败: "+err.Error())
 		return

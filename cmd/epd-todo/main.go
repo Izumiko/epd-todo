@@ -63,7 +63,10 @@ func main() {
 		log.Fatalf("load fonts: %v", err)
 	}
 
-	holidays := holiday.NewService(*dataDir, nil)
+	holidays := holiday.NewService(*dataDir, config.NewHTTPClient(cfg.ProxyURL, 10*time.Second))
+	holidays.SetClientProvider(func() *http.Client {
+		return config.NewHTTPClient(store.GetConfig().ProxyURL, 10*time.Second)
+	})
 	go func() {
 		hCtx, hCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer hCancel()
@@ -77,8 +80,8 @@ func main() {
 		holidays,
 		fonts,
 		bleClient,
-		func(baseURL, token string) scheduler.TaskFetcher {
-			return vikunja.NewClient(baseURL, token, nil)
+		func(baseURL, token, proxyURL string) scheduler.TaskFetcher {
+			return vikunja.NewClient(baseURL, token, config.NewHTTPClient(proxyURL, 15*time.Second))
 		},
 	)
 
@@ -86,8 +89,8 @@ func main() {
 		store,
 		sched,
 		holidays,
-		func(ctx context.Context, baseURL, token string) ([]vikunja.Project, error) {
-			return vikunja.NewClient(baseURL, token, nil).ListProjects(ctx)
+		func(ctx context.Context, baseURL, token, proxyURL string) ([]vikunja.Project, error) {
+			return vikunja.NewClient(baseURL, token, config.NewHTTPClient(proxyURL, 15*time.Second)).ListProjects(ctx)
 		},
 	)
 

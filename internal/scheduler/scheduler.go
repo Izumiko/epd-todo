@@ -41,7 +41,7 @@ type Service struct {
 	holidays       *holiday.Service
 	fonts          *render.FontSet
 	pusher         ScreenPusher
-	fetcherFactory func(url, token string) TaskFetcher
+	fetcherFactory func(url, token, proxyURL string) TaskFetcher
 
 	nowFn          func() time.Time
 	bleTimeout     time.Duration
@@ -64,7 +64,7 @@ func NewService(
 	holidays *holiday.Service,
 	fonts *render.FontSet,
 	pusher ScreenPusher,
-	fetcherFactory func(url, token string) TaskFetcher,
+	fetcherFactory func(url, token, proxyURL string) TaskFetcher,
 ) *Service {
 	return &Service{
 		store:          store,
@@ -203,7 +203,7 @@ func (s *Service) getTasksForPreview(ctx context.Context, cfg config.Config, now
 	if cfg.VikunjaURL == "" || cfg.VikunjaToken == "" {
 		return nil, nil
 	}
-	key := fmt.Sprintf("%s|%s|%v", cfg.VikunjaURL, cfg.VikunjaToken, cfg.ProjectIDs)
+	key := fmt.Sprintf("%s|%s|%s|%v", cfg.VikunjaURL, cfg.VikunjaToken, cfg.ProxyURL, cfg.ProjectIDs)
 
 	s.cacheMu.Lock()
 	if s.cachedKey == key && !s.cachedAt.IsZero() && now.Sub(s.cachedAt) < 15*time.Second {
@@ -214,7 +214,7 @@ func (s *Service) getTasksForPreview(ctx context.Context, cfg config.Config, now
 	prev := append([]vikunja.Task(nil), s.cachedTask...)
 	s.cacheMu.Unlock()
 
-	tasks, err := s.fetcherFactory(cfg.VikunjaURL, cfg.VikunjaToken).ListOpenTasks(ctx, cfg.ProjectIDs, now)
+	tasks, err := s.fetcherFactory(cfg.VikunjaURL, cfg.VikunjaToken, cfg.ProxyURL).ListOpenTasks(ctx, cfg.ProjectIDs, now)
 	if err != nil {
 		return prev, err
 	}
@@ -240,7 +240,7 @@ func (s *Service) SyncAndPush(ctx context.Context, force bool) error {
 	}
 
 	now := s.nowFn()
-	tasks, err := s.fetcherFactory(cfg.VikunjaURL, cfg.VikunjaToken).ListOpenTasks(ctx, cfg.ProjectIDs, now)
+	tasks, err := s.fetcherFactory(cfg.VikunjaURL, cfg.VikunjaToken, cfg.ProxyURL).ListOpenTasks(ctx, cfg.ProjectIDs, now)
 	if err != nil {
 		_ = s.store.UpdateState(func(st *config.State) { st.LastError = err.Error() })
 		s.addLog("ERROR", "拉取 Vikunja 任务失败: "+err.Error())
@@ -248,7 +248,7 @@ func (s *Service) SyncAndPush(ctx context.Context, force bool) error {
 	}
 
 	s.cacheMu.Lock()
-	s.cachedKey = fmt.Sprintf("%s|%s|%v", cfg.VikunjaURL, cfg.VikunjaToken, cfg.ProjectIDs)
+	s.cachedKey = fmt.Sprintf("%s|%s|%s|%v", cfg.VikunjaURL, cfg.VikunjaToken, cfg.ProxyURL, cfg.ProjectIDs)
 	s.cachedAt = now
 	s.cachedTask = append([]vikunja.Task(nil), tasks...)
 	s.cacheMu.Unlock()

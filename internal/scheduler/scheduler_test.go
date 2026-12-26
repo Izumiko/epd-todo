@@ -110,7 +110,7 @@ func newTestScheduler(t *testing.T) (*Service, *config.Store, *fakeFetcher, *fak
 	}
 	pusher := &fakePusher{}
 
-	svc := NewService(store, hol, fonts, pusher, func(url, token string) TaskFetcher {
+	svc := NewService(store, hol, fonts, pusher, func(url, token, proxyURL string) TaskFetcher {
 		return fetcher
 	})
 	svc.nowFn = func() time.Time { return now }

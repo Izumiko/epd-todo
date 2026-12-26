@@ -34,7 +34,10 @@ func TestClient_ListOpenTasks_AuthPaginationSortAndFilter(t *testing.T) {
 				_ = json.NewEncoder(w).Encode([]map[string]any{})
 			}
 
-		case "/api/v1/tasks/all":
+		case "/api/v1/tasks":
+			if gotFilter := r.URL.Query().Get("filter"); gotFilter != "done = false" {
+				t.Errorf("filter query = %q, want %q", gotFilter, "done = false")
+			}
 			page := r.URL.Query().Get("page")
 			taskPages = append(taskPages, page)
 			w.Header().Set("x-pagination-total-pages", "2")
@@ -158,18 +161,18 @@ func TestClient_PaginationStopsOnShortPageWithoutHeader(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/projects":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 1, "title": "任务"}})
-		case "/api/v1/tasks/all":
+		case "/api/v1/tasks":
 			pages++
 			p, _ := strconv.Atoi(r.URL.Query().Get("page"))
 			if p == 1 {
-				items := make([]map[string]any, 100)
+				items := make([]map[string]any, 50)
 				for i := range items {
 					items[i] = map[string]any{"id": i + 1, "title": fmt.Sprintf("T%d", i+1), "project_id": 1}
 				}
 				_ = json.NewEncoder(w).Encode(items)
 			} else {
 				_ = json.NewEncoder(w).Encode([]map[string]any{
-					{"id": 101, "title": "T101", "project_id": 1},
+					{"id": 51, "title": "T51", "project_id": 1},
 				})
 			}
 		}
@@ -181,8 +184,8 @@ func TestClient_PaginationStopsOnShortPageWithoutHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListOpenTasks err: %v", err)
 	}
-	if pages != 2 || len(tasks) != 101 {
-		t.Fatalf("got pages=%d tasks=%d, want 2 and 101", pages, len(tasks))
+	if pages != 2 || len(tasks) != 51 {
+		t.Fatalf("got pages=%d tasks=%d, want 2 and 51", pages, len(tasks))
 	}
 }
 

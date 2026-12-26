@@ -56,6 +56,7 @@ type holidayFile struct {
 type Service struct {
 	cacheDir     string
 	httpClient   *http.Client
+	clientFn     func() *http.Client
 	urlTemplates []string
 
 	mu            sync.RWMutex
@@ -82,6 +83,26 @@ func NewService(cacheDir string, httpClient *http.Client) *Service {
 		sortedOffDays: make(map[int][]parsedOffDay),
 		lastAttempt:   make(map[int]time.Time),
 	}
+}
+
+// SetClientProvider overrides the HTTP client dynamically (e.g. to follow proxy changes).
+func (s *Service) SetClientProvider(fn func() *http.Client) {
+	s.mu.Lock()
+	s.clientFn = fn
+	s.mu.Unlock()
+}
+
+func (s *Service) currentClient() *http.Client {
+	s.mu.RLock()
+	fn := s.clientFn
+	def := s.httpClient
+	s.mu.RUnlock()
+	if fn != nil {
+		if c := fn(); c != nil {
+			return c
+		}
+	}
+	return def
 }
 
 // EnsureYear ensures holiday data for year is loaded from cache or downloaded if missing.
@@ -134,7 +155,7 @@ func (s *Service) fetchJSON(ctx context.Context, url string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.currentClient().Do(req)
 	if err != nil {
 		return nil, err
 	}

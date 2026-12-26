@@ -108,6 +108,7 @@ function applyConfigToForm(cfg) {
   currentConfig = cfg;
   $("cfg-vikunja-url").value = cfg.vikunja_url || "";
   $("cfg-vikunja-token").value = cfg.vikunja_token || "";
+  $("cfg-proxy-url").value = cfg.proxy_url || "";
   $("cfg-max-tasks").value = cfg.max_tasks || 8;
   $("cfg-poll-min").value = cfg.poll_interval_minutes || 15;
   $("cfg-auto-sync").checked = !!cfg.auto_sync;
@@ -144,6 +145,7 @@ function collectConfigFromForm() {
     slot: parseInt($("cfg-slot").value, 10),
     vikunja_url: $("cfg-vikunja-url").value.trim(),
     vikunja_token: $("cfg-vikunja-token").value.trim(),
+    proxy_url: $("cfg-proxy-url").value.trim(),
     project_ids: loadedProjects.length > 0 ? selectedProjectIDs() : (currentConfig?.project_ids || []),
     max_tasks: parseInt($("cfg-max-tasks").value, 10) || 8,
     font_path: $("cfg-font-path").value.trim(),
@@ -175,6 +177,7 @@ async function loadProjects() {
   const qs = new URLSearchParams({
     url: $("cfg-vikunja-url").value.trim(),
     token: $("cfg-vikunja-token").value.trim(),
+    proxy: $("cfg-proxy-url").value.trim(),
   });
   const projects = await apiJSON("/api/vikunja/projects?" + qs.toString());
   loadedProjects = projects;

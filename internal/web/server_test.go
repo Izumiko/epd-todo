@@ -72,11 +72,11 @@ func newTestServer(t *testing.T) (*Server, *config.Store, *stubPusher) {
 	}
 	hol := holiday.NewService(filepath.Join(dir, "data"), nil)
 	pusher := &stubPusher{}
-	sched := scheduler.NewService(store, hol, fonts, pusher, func(url, token string) scheduler.TaskFetcher {
+	sched := scheduler.NewService(store, hol, fonts, pusher, func(url, token, proxyURL string) scheduler.TaskFetcher {
 		return stubFetcher{}
 	})
 
-	srv := NewServer(store, sched, hol, func(ctx context.Context, baseURL, token string) ([]vikunja.Project, error) {
+	srv := NewServer(store, sched, hol, func(ctx context.Context, baseURL, token, proxyURL string) ([]vikunja.Project, error) {
 		return []vikunja.Project{{ID: 1, Title: "工作"}, {ID: 2, Title: "任务"}}, nil
 	})
 	return srv, store, pusher

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +34,7 @@ type Config struct {
 	Slot                int         `json:"slot"`
 	VikunjaURL          string      `json:"vikunja_url"`
 	VikunjaToken        string      `json:"vikunja_token"`
+	ProxyURL            string      `json:"proxy_url"`
 	ProjectIDs          []int64     `json:"project_ids"`
 	MaxTasks            int         `json:"max_tasks"`
 	FontPath            string      `json:"font_path"`
@@ -168,6 +171,18 @@ func validateAndNormalize(cfg *Config) error {
 	}
 	cfg.VikunjaURL = strings.TrimRight(strings.TrimSpace(cfg.VikunjaURL), "/")
 	cfg.VikunjaToken = strings.TrimSpace(cfg.VikunjaToken)
+	cfg.ProxyURL = strings.TrimSpace(cfg.ProxyURL)
+	if cfg.ProxyURL != "" {
+		u, err := url.Parse(cfg.ProxyURL)
+		if err != nil || u.Host == "" {
+			return fmt.Errorf("invalid proxy_url %q", cfg.ProxyURL)
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https", "socks5", "socks5h":
+		default:
+			return fmt.Errorf("unsupported proxy_url scheme %q (use http/https/socks5)", u.Scheme)
+		}
+	}
 	cfg.DeviceName = strings.TrimSpace(cfg.DeviceName)
 	cfg.DeviceAddress = strings.TrimSpace(cfg.DeviceAddress)
 	cfg.FontPath = strings.TrimSpace(cfg.FontPath)
@@ -204,6 +219,24 @@ func validateAndNormalize(cfg *Config) error {
 		return fmt.Errorf("contrast must be in [0.5, 2.0], got %v", cfg.Image.Contrast)
 	}
 	return nil
+}
+
+// NewHTTPClient creates an http.Client using proxyURL when non-empty (http/https/socks5),
+// or falling back to environment proxy variables otherwise.
+func NewHTTPClient(proxyURL string, timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if raw := strings.TrimSpace(proxyURL); raw != "" {
+		if u, err := url.Parse(raw); err == nil {
+			tr.Proxy = http.ProxyURL(u)
+		}
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   timeout,
+	}
 }
 
 func writeJSONAtomic(path string, v any) error {
