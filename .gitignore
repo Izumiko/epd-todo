@@ -1,0 +1,7 @@
+*.exe
+/nrf-epd-ink
+/nrf-epd-ink-linux
+config.json
+state.json
+/data/
+/*.png
