@@ -207,3 +207,47 @@ func TestServer_CustomImagePushDoesNotMutateTodoConfig(t *testing.T) {
 		t.Fatalf("custom image push mutated Todo config: %+v", cfg)
 	}
 }
+
+func TestServer_FontPathHotReloadValidation(t *testing.T) {
+	srv, store, _ := newTestServer(t)
+	h := srv.Handler()
+
+	// Invalid font path must return 400 and leave saved config intact.
+	badCfg := store.GetConfig()
+	badCfg.FontPath = filepath.Join(t.TempDir(), "does-not-exist.ttf")
+	badBody, _ := json.Marshal(badCfg)
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, httptest.NewRequest(http.MethodPut, "/api/config", bytes.NewReader(badBody)))
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT invalid font_path = %d, want 400: %s", badRec.Code, badRec.Body.String())
+	}
+	if store.GetConfig().FontPath != "" {
+		t.Fatalf("failed PUT mutated FontPath: %q", store.GetConfig().FontPath)
+	}
+
+	// Valid custom font path must succeed and render preview cleanly.
+	customCfg := store.GetConfig()
+	customCfg.FontPath = filepath.Join("..", "render", "fonts", "ChillBitmap_16px.ttf")
+	customBody, _ := json.Marshal(customCfg)
+	okRec := httptest.NewRecorder()
+	h.ServeHTTP(okRec, httptest.NewRequest(http.MethodPut, "/api/config", bytes.NewReader(customBody)))
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("PUT valid font_path = %d: %s", okRec.Code, okRec.Body.String())
+	}
+
+	prevRec := httptest.NewRecorder()
+	h.ServeHTTP(prevRec, httptest.NewRequest(http.MethodGet, "/api/preview.png", nil))
+	if prevRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/preview.png after custom font = %d: %s", prevRec.Code, prevRec.Body.String())
+	}
+
+	// Clearing font_path must hot-reload back to embedded pixel fonts.
+	clearCfg := store.GetConfig()
+	clearCfg.FontPath = ""
+	clearBody, _ := json.Marshal(clearCfg)
+	clrRec := httptest.NewRecorder()
+	h.ServeHTTP(clrRec, httptest.NewRequest(http.MethodPut, "/api/config", bytes.NewReader(clearBody)))
+	if clrRec.Code != http.StatusOK {
+		t.Fatalf("PUT cleared font_path = %d: %s", clrRec.Code, clrRec.Body.String())
+	}
+}

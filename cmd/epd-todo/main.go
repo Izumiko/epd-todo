@@ -58,9 +58,18 @@ func main() {
 	}
 	cfg := store.GetConfig()
 
+	var fontLoadWarn string
 	fonts, err := render.LoadFonts(cfg.FontPath)
 	if err != nil {
-		log.Fatalf("load fonts: %v", err)
+		if cfg.FontPath != "" {
+			fontLoadWarn = fmt.Sprintf("加载自定义字体失败，已回退为内置像素字体: %v", err)
+			log.Printf("WARN %s", fontLoadWarn)
+			_ = store.UpdateState(func(st *config.State) { st.LastError = fontLoadWarn })
+			fonts, err = render.LoadFonts("")
+		}
+		if err != nil {
+			log.Fatalf("load fonts: %v", err)
+		}
 	}
 
 	holidays := holiday.NewService(*dataDir, config.NewHTTPClient(cfg.ProxyURL, 10*time.Second))
@@ -84,6 +93,9 @@ func main() {
 			return vikunja.NewClient(baseURL, token, config.NewHTTPClient(proxyURL, 15*time.Second))
 		},
 	)
+	if fontLoadWarn != "" {
+		sched.AddLog("WARN", fontLoadWarn)
+	}
 
 	srv := web.NewServer(
 		store,

@@ -56,6 +56,15 @@ func TestRenderTodoCanvas_LayoutAndBatteryVariants(t *testing.T) {
 		UpdatedAt:      time.Date(2026, 12, 26, 20, 30, 0, 0, loc),
 	}, 400, 300)
 
+	for y := 0; y < 300; y++ {
+		for x := 0; x < 400; x++ {
+			px := withBatt.RGBAAt(x, y)
+			if px != paletteWhite && px != paletteBlack && px != paletteRed {
+				t.Fatalf("RenderTodoCanvas emitted non-palette pixel %+v at (%d,%d)", px, x, y)
+			}
+		}
+	}
+
 	quant := ProcessImage(withBatt, TuneOptions{
 		Width:     400,
 		Height:    300,

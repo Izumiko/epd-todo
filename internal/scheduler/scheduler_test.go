@@ -188,3 +188,36 @@ func TestScheduler_BusyRetryAndForceWhenAutoSyncOff(t *testing.T) {
 		t.Fatalf("expected 15000B planes, got %d/%d", len(pusher.lastBW), len(pusher.lastRed))
 	}
 }
+
+func TestScheduler_ReloadFontsAndDigest(t *testing.T) {
+	svc, store, _, _, _ := newTestScheduler(t)
+	cfg := store.GetConfig()
+	day := svc.holidays.Resolve(context.Background(), svc.nowFn())
+	baseDigest := svc.ComputeDigest(day, nil, cfg)
+
+	cfg.FontPath = filepath.Join("..", "render", "fonts", "ChillBitmap_16px.ttf")
+	if svc.ComputeDigest(day, nil, cfg) == baseDigest {
+		t.Fatalf("expected ComputeDigest to change when FontPath changes")
+	}
+
+	if err := svc.ReloadFonts(filepath.Join(t.TempDir(), "missing.ttf")); err == nil {
+		t.Fatalf("expected ReloadFonts to fail on missing font path")
+	}
+	if !svc.currentFonts().IsPixel() {
+		t.Fatalf("expected failed ReloadFonts to preserve existing pixel fonts")
+	}
+
+	if err := svc.ReloadFonts(cfg.FontPath); err != nil {
+		t.Fatalf("ReloadFonts(custom) err: %v", err)
+	}
+	if svc.currentFonts().IsPixel() {
+		t.Fatalf("expected IsPixel()=false after ReloadFonts(custom)")
+	}
+
+	if err := svc.ReloadFonts(""); err != nil {
+		t.Fatalf("ReloadFonts(\"\") err: %v", err)
+	}
+	if !svc.currentFonts().IsPixel() {
+		t.Fatalf("expected IsPixel()=true after ReloadFonts(\"\")")
+	}
+}

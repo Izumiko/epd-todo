@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,6 +40,7 @@ type LogEntry struct {
 type Service struct {
 	store          *config.Store
 	holidays       *holiday.Service
+	fontsMu        sync.RWMutex
 	fonts          *render.FontSet
 	pusher         ScreenPusher
 	fetcherFactory func(url, token, proxyURL string) TaskFetcher
@@ -145,8 +147,8 @@ func (s *Service) ComputeDigest(day holiday.DayInfo, tasks []vikunja.Task, cfg c
 	fmt.Fprintf(h, "date=%04d-%02d-%02d|badge=%s|off=%v|red=%v|nh=%s:%d|",
 		day.Year, day.Month, day.Day, day.BadgeText, day.IsOffDay, day.IsHolidayBadgeRed,
 		day.NextHolidayName, day.NextHolidayDays)
-	fmt.Fprintf(h, "dev=%s|max=%d|img=%dx%d:%s:%s:%.3f:%.3f:%.3f|",
-		cfg.DeviceName, cfg.MaxTasks, cfg.Image.Width, cfg.Image.Height,
+	fmt.Fprintf(h, "dev=%s|max=%d|font=%s|img=%dx%d:%s:%s:%.3f:%.3f:%.3f|",
+		cfg.DeviceName, cfg.MaxTasks, cfg.FontPath, cfg.Image.Width, cfg.Image.Height,
 		cfg.Image.ColorMode, cfg.Image.Dither, cfg.Image.Strength, cfg.Image.Brightness, cfg.Image.Contrast)
 	fmt.Fprintf(h, "total=%d|", len(tasks))
 
@@ -168,6 +170,30 @@ func (s *Service) InvalidateTaskCache() {
 	s.cacheMu.Unlock()
 }
 
+// ReloadFonts loads fonts from fontPath (or built-in pixel fonts when empty) and atomically swaps them.
+func (s *Service) ReloadFonts(fontPath string) error {
+	p := strings.TrimSpace(fontPath)
+	next, err := render.LoadFonts(p)
+	if err != nil {
+		return err
+	}
+	s.fontsMu.Lock()
+	s.fonts = next
+	s.fontsMu.Unlock()
+	if p == "" {
+		s.addLog("INFO", "字体已切换为内置像素点阵字体")
+	} else {
+		s.addLog("INFO", "已切换自定义字体: "+p)
+	}
+	return nil
+}
+
+func (s *Service) currentFonts() *render.FontSet {
+	s.fontsMu.RLock()
+	defer s.fontsMu.RUnlock()
+	return s.fonts
+}
+
 // RenderPreview generates a quantized RGBA preview image for the Web UI.
 func (s *Service) RenderPreview(ctx context.Context, override *render.TuneOptions) (*image.RGBA, error) {
 	cfg := s.store.GetConfig()
@@ -180,7 +206,7 @@ func (s *Service) RenderPreview(ctx context.Context, override *render.TuneOption
 	}
 
 	st := s.store.GetState()
-	raw := render.RenderTodoCanvas(s.fonts, render.RenderInput{
+	raw := render.RenderTodoCanvas(s.currentFonts(), render.RenderInput{
 		Day:            day,
 		DeviceName:     cfg.DeviceName,
 		BatteryMv:      st.LastBatteryMv,
@@ -269,7 +295,7 @@ func (s *Service) SyncAndPush(ctx context.Context, force bool) error {
 	info, pushErr := s.pushWithBusyRetry(ctx, cfg.DeviceName, cfg.DeviceAddress, cfg.Slot, func(di ble.DeviceInfo) ([]byte, []byte, error) {
 		renderNow := s.nowFn()
 		renderDay := s.holidays.Resolve(ctx, renderNow)
-		raw := render.RenderTodoCanvas(s.fonts, render.RenderInput{
+		raw := render.RenderTodoCanvas(s.currentFonts(), render.RenderInput{
 			Day:            renderDay,
 			DeviceName:     chooseName(di.Name, cfg.DeviceName),
 			BatteryMv:      di.BatteryMv,
@@ -425,6 +451,11 @@ func (s *Service) Logs() []LogEntry {
 	out := make([]LogEntry, len(s.logs))
 	copy(out, s.logs)
 	return out
+}
+
+// AddLog appends an entry to the in-memory log ring buffer.
+func (s *Service) AddLog(level, msg string) {
+	s.addLog(level, msg)
 }
 
 func (s *Service) addLog(level, msg string) {

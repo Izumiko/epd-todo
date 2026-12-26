@@ -82,7 +82,18 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "JSON 解析失败: "+err.Error())
 			return
 		}
+		prev := s.store.GetConfig()
+		fontChanged := strings.TrimSpace(cfg.FontPath) != strings.TrimSpace(prev.FontPath)
+		if fontChanged {
+			if err := s.sched.ReloadFonts(strings.TrimSpace(cfg.FontPath)); err != nil {
+				writeError(w, http.StatusBadRequest, "加载自定义字体失败: "+err.Error())
+				return
+			}
+		}
 		if err := s.store.SaveConfig(cfg); err != nil {
+			if fontChanged {
+				_ = s.sched.ReloadFonts(prev.FontPath)
+			}
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
