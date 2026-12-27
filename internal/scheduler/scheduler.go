@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -459,6 +460,7 @@ func (s *Service) AddLog(level, msg string) {
 }
 
 func (s *Service) addLog(level, msg string) {
+	log.Printf("[%s] %s", level, msg)
 	s.logMu.Lock()
 	defer s.logMu.Unlock()
 	s.logs = append(s.logs, LogEntry{

@@ -9,6 +9,11 @@
 ## 核心特性
 
 - **纯 Go 单文件运行**：基于 `tinygo.org/x/bluetooth`（Windows 11 使用 WinRT，Linux 使用 BlueZ D-Bus），支持跨平台编译与零运行时依赖部署。
+- **Windows 系统托盘与无黑框运行**：
+  - 使用 `-ldflags="-H=windowsgui"` 编译后在后台静默运行，提供通知区域托盘图标与右键菜单（状态概览、打开管理界面、立即同步并推送、自动同步开关、开机自启动开关、查看运行日志、退出；左键单击托盘图标可直接打开管理界面）。
+  - 支持单实例互斥锁：程序已在运行时再次双击启动将直接打开本地 Web 管理台。
+  - 默认配置文件（`config.json`、`state.json`、`data/` 与 `epd-todo.log`）自动定位到 `.exe` 同级目录，写入当前用户注册表开机自启动后无需人工切换工作目录。
+  - Linux 等非 Windows 平台保持纯 Headless 模式，不编译托盘依赖，标准输出/错误日志可直接由 `systemd` / `journald` 托管。
 - **日历风格 Todo 看板布局**：
   - **顶部信息栏**：公历月日与星期、干支年份/生肖/节气、农历月日与 ISO 周数（由 `lunar-go` 本地计算），以及固件上报时的实时电池电压与电量图标、设备名称。
   - **红黑状态条**：左侧显示当日节假日/调休/周末/工作日徽章（如 `元旦·休`、`春节·班`、`周六·休`、`工作日`），右侧显示待办总数、下一法定节假日倒计时与最近同步时间。
@@ -38,14 +43,16 @@
 
 ### 编译与测试
 
-**Windows（PowerShell）：**
+**Windows（PowerShell，无控制台黑框托盘版）：**
 
 ```powershell
 $env:CGO_ENABLED="0"
-go build -o epd-todo.exe ./cmd/epd-todo
+go build -ldflags="-H=windowsgui" -o epd-todo.exe ./cmd/epd-todo
 ```
 
-**Linux（可在 Linux 本机或 Windows 上交叉编译）：**
+> 若需调试时临时保留控制台输出，可去掉 `-ldflags="-H=windowsgui"`。
+
+**Linux（可在 Linux 本机或 Windows 上交叉编译，纯 Headless 守护进程）：**
 
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o epd-todo-linux ./cmd/epd-todo
@@ -65,17 +72,15 @@ go test ./...
 
 Windows：
 
-```powershell
-.\epd-todo.exe
-```
+直接双击 `epd-todo.exe`（或运行 `.\epd-todo.exe`），程序将在系统托盘静默运行，可在托盘图标上右键打开管理界面、触发推送、开关自动同步/开机自启动或查看 `epd-todo.log`；若程序已在运行，再次双击将直接打开浏览器管理页。
 
-Linux：
+Linux（适合搭配 `systemd` service 运行）：
 
 ```bash
 ./epd-todo-linux
 ```
 
-首次启动时若不存在 `config.json`，程序会使用默认配置启动并在保存配置后自动生成 `config.json` 与 `state.json`。
+首次启动时若不存在 `config.json`，程序会使用默认配置启动并在保存配置后自动生成 `config.json` 与 `state.json`。Windows 下未显式传入 `-config`/`-state`/`-data`/`-log` 时，默认读写 `.exe` 所在目录（`go run` 临时构建目录除外）。
 
 ### 2. 打开 Web 管理台完成配置
 
@@ -101,9 +106,10 @@ Linux：
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-config` | `config.json` | 配置文件路径 |
-| `-state` | `state.json` | 运行时状态持久化文件路径 |
-| `-data` | `data` | 节假日 JSON 缓存目录 |
+| `-config` | `config.json` | 配置文件路径（Windows 未指定时默认位于 `.exe` 同级目录） |
+| `-state` | `state.json` | 运行时状态持久化文件路径（Windows 未指定时默认位于 `.exe` 同级目录） |
+| `-data` | `data` | 节假日 JSON 缓存目录（Windows 未指定时默认位于 `.exe` 同级目录） |
+| `-log` | `""` | 日志文件路径；Windows 未指定时默认写入 `.exe` 同级 `epd-todo.log`（超过 2 MiB 时下次启动自动轮转覆盖），Linux 默认输出到 `stderr`（传入 `-` 可强制输出到 `stderr`） |
 | `-addr` | `""` | 覆盖配置文件中的 HTTP 监听地址（例如 `127.0.0.1:8080`） |
 | `-ble-scan` | `false` | 扫描附近 BLE 广播设备，打印 JSON 结果后退出 |
 | `-ble-test` | `false` | 连接指定 BLE 墨水屏并打印设备信息及原始通知后退出（不刷屏） |
@@ -114,6 +120,8 @@ Linux：
 | `-timeout` | `120s` | 诊断模式 BLE 操作超时时间（`-ble-scan` 未显式指定时默认 `15s`） |
 
 ### 常用诊断命令
+
+> Windows 无黑框版本（`-H=windowsgui`）在终端下不会回显控制台文本，所有诊断 JSON 结果与错误会同步写入日志文件（默认为 `.exe` 同级 `epd-todo.log`），也支持通过重定向 `.\epd-todo.exe -ble-scan > scan.json` 输出到文件。
 
 ```powershell
 # 1. 扫描周围 BLE 设备，确认设备名称与 MAC 地址
@@ -211,7 +219,13 @@ Web 管理台底层通过以下本地 HTTP 接口与守护进程交互：
 nrf-epd-ink/
 ├── cmd/
 │   └── epd-todo/
-│       └── main.go             # 程序入口、命令行参数解析与 BLE 诊断模式
+│       ├── main.go                 # 程序入口、路径解析、单实例调度与 BLE 诊断模式
+│       ├── logging.go              # 日志文件写入/轮转、诊断输出与托盘状态格式化
+│       ├── platform_windows.go     # Windows 基准目录、Named Mutex 单实例锁与 ShellExecute
+│       ├── autostart_windows.go    # Windows 当前用户注册表开机自启动管理
+│       ├── tray_windows.go         # Windows 系统托盘图标与右键菜单事件循环
+│       ├── platform_other.go       # Linux / 非 Windows 平台 Headless 运行循环
+│       └── icon.ico                # 内嵌多分辨率托盘图标（16×16 / 32×32）
 ├── internal/
 │   ├── ble/                    # tinygo BLE GATT 会话、通知解析、RLE 分包与协议控制
 │   ├── config/                 # config.json / state.json 校验、原子读写与 HTTP 代理客户端

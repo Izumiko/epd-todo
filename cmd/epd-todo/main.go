@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
 	"image"
 	"image/color"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,10 +25,21 @@ import (
 	"epd-todo/internal/web"
 )
 
+type appDeps struct {
+	ctx       context.Context
+	cancel    context.CancelFunc
+	store     *config.Store
+	sched     *scheduler.Service
+	webURL    string
+	logPath   string
+	httpErrCh <-chan error
+}
+
 func main() {
 	configPath := flag.String("config", "config.json", "path to config.json")
 	statePath := flag.String("state", "state.json", "path to state.json")
 	dataDir := flag.String("data", "data", "directory for cached holiday JSON files")
+	logPath := flag.String("log", "", "path to log file (Windows defaults to epd-todo.log next to exe; Linux defaults to stderr)")
 	listenAddr := flag.String("addr", "", "override HTTP listen address (e.g. 127.0.0.1:8080)")
 
 	bleScan := flag.Bool("ble-scan", false, "scan nearby BLE devices and exit")
@@ -39,22 +51,82 @@ func main() {
 	timeout := flag.Duration("timeout", 120*time.Second, "BLE operation timeout (diagnostic flags)")
 	flag.Parse()
 
-	timeoutSet := false
+	var configSet, stateSet, dataSet, logSet, timeoutSet bool
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "timeout" {
+		switch f.Name {
+		case "config":
+			configSet = true
+		case "state":
+			stateSet = true
+		case "data":
+			dataSet = true
+		case "log":
+			logSet = true
+		case "timeout":
 			timeoutSet = true
 		}
 	})
 
+	baseDir := defaultBaseDir()
+	resolvedConfigPath := *configPath
+	if !configSet {
+		resolvedConfigPath = filepath.Join(baseDir, "config.json")
+	}
+	resolvedStatePath := *statePath
+	if !stateSet {
+		resolvedStatePath = filepath.Join(baseDir, "state.json")
+	}
+	resolvedDataDir := *dataDir
+	if !dataSet {
+		resolvedDataDir = filepath.Join(baseDir, "data")
+	}
+	resolvedLogPath := *logPath
+	if !logSet {
+		resolvedLogPath = defaultLogPath(baseDir)
+	}
+
+	isDiag := *bleScan || *bleTest || *bleTestPush
+	var releaseLock func()
+	var lockErr error
+	if !isDiag {
+		var alreadyRunning bool
+		releaseLock, alreadyRunning, lockErr = acquireSingleInstance("epd-todo-daemon")
+		if alreadyRunning {
+			targetURL := resolveExistingWebURL(resolvedConfigPath, *listenAddr)
+			log.Printf("检测到 epd-todo 已在运行，打开管理页面: %s", targetURL)
+			if err := openTarget(targetURL); err != nil {
+				log.Printf("打开管理页面失败: %v", err)
+			}
+			return
+		}
+		defer releaseLock()
+	}
+
+	logFile, closeLog, logErr := setupLogging(resolvedLogPath)
+	if logErr != nil {
+		log.Printf("WARN 初始化日志文件 %s 失败: %v", resolvedLogPath, logErr)
+		resolvedLogPath = ""
+	}
+	defer closeLog()
+
+	if lockErr != nil {
+		log.Printf("WARN 创建单实例锁失败: %v", lockErr)
+	}
+
 	bleClient := ble.NewClient()
-	if *bleScan || *bleTest || *bleTestPush {
-		runDiagnostics(bleClient, *bleScan, *bleTest, *bleTestPush, *deviceName, *deviceAddr, *slot, *timeout, timeoutSet)
+	if isDiag {
+		if err := runDiagnostics(bleClient, *bleScan, *bleTest, *bleTestPush, *deviceName, *deviceAddr, *slot, *timeout, timeoutSet, logFile); err != nil {
+			closeLog()
+			os.Exit(1)
+		}
 		return
 	}
 
-	store, err := config.NewStore(*configPath, *statePath)
+	store, err := config.NewStore(resolvedConfigPath, resolvedStatePath)
 	if err != nil {
-		log.Fatalf("load store: %v", err)
+		log.Printf("load store: %v", err)
+		closeLog()
+		os.Exit(1)
 	}
 	cfg := store.GetConfig()
 
@@ -62,17 +134,18 @@ func main() {
 	fonts, err := render.LoadFonts(cfg.FontPath)
 	if err != nil {
 		if cfg.FontPath != "" {
-			fontLoadWarn = fmt.Sprintf("加载自定义字体失败，已回退为内置像素字体: %v", err)
-			log.Printf("WARN %s", fontLoadWarn)
+			fontLoadWarn = "加载自定义字体失败，已回退为内置像素字体: " + err.Error()
 			_ = store.UpdateState(func(st *config.State) { st.LastError = fontLoadWarn })
 			fonts, err = render.LoadFonts("")
 		}
 		if err != nil {
-			log.Fatalf("load fonts: %v", err)
+			log.Printf("load fonts: %v", err)
+			closeLog()
+			os.Exit(1)
 		}
 	}
 
-	holidays := holiday.NewService(*dataDir, config.NewHTTPClient(cfg.ProxyURL, 10*time.Second))
+	holidays := holiday.NewService(resolvedDataDir, config.NewHTTPClient(cfg.ProxyURL, 10*time.Second))
 	holidays.SetClientProvider(func() *http.Client {
 		return config.NewHTTPClient(store.GetConfig().ProxyURL, 10*time.Second)
 	})
@@ -113,6 +186,7 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
+	uiURL := webUIURL(addr)
 
 	httpSrv := &http.Server{
 		Addr:              addr,
@@ -129,24 +203,49 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("epd-todo 已启动，Web 配置与预览页面: http://%s", addr)
+		log.Printf("epd-todo 已启动，Web 配置与预览页面: %s", uiURL)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)
 	}()
 
-	select {
-	case err := <-errCh:
-		if err != nil {
-			log.Fatalf("http server error: %v", err)
-		}
-	case <-ctx.Done():
-		log.Println("正在优雅关闭 epd-todo...")
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(shutCtx)
+	runErr := runPlatformLoop(appDeps{
+		ctx:       ctx,
+		cancel:    stop,
+		store:     store,
+		sched:     sched,
+		webURL:    uiURL,
+		logPath:   resolvedLogPath,
+		httpErrCh: errCh,
+	})
+
+	stop()
+	log.Println("正在优雅关闭 epd-todo...")
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutCancel()
+	_ = httpSrv.Shutdown(shutCtx)
+
+	if runErr != nil {
+		log.Printf("http server error: %v", runErr)
+		closeLog()
+		os.Exit(1)
 	}
+}
+
+func resolveExistingWebURL(configPath, listenAddrFlag string) string {
+	if strings.TrimSpace(listenAddrFlag) != "" {
+		return webUIURL(listenAddrFlag)
+	}
+	if data, err := os.ReadFile(configPath); err == nil {
+		var partial struct {
+			ListenAddr string `json:"listen_addr"`
+		}
+		if json.Unmarshal(data, &partial) == nil && strings.TrimSpace(partial.ListenAddr) != "" {
+			return webUIURL(partial.ListenAddr)
+		}
+	}
+	return webUIURL("127.0.0.1:8080")
 }
 
 func runDiagnostics(
@@ -156,7 +255,8 @@ func runDiagnostics(
 	slot int,
 	timeout time.Duration,
 	timeoutSet bool,
-) {
+	logFile *os.File,
+) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
@@ -169,23 +269,15 @@ func runDiagnostics(
 		defer scanCancel()
 		devs, err := client.ScanDevices(scanCtx)
 		out, _ := json.MarshalIndent(devs, "", "  ")
-		fmt.Println(string(out))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "ble-scan error: %v\n", err)
-			os.Exit(1)
-		}
-		return
+		writeDiagOutput("ble-scan", out, err, logFile)
+		return err
 	}
 
 	if bleTest {
 		info, err := client.TestConnection(ctx, deviceName, deviceAddr)
 		out, _ := json.MarshalIndent(info, "", "  ")
-		fmt.Println(string(out))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "ble-test error: %v\n", err)
-			os.Exit(1)
-		}
-		return
+		writeDiagOutput("ble-test", out, err, logFile)
+		return err
 	}
 
 	if bleTestPush {
@@ -195,12 +287,10 @@ func runDiagnostics(
 			return bw, red, nil
 		})
 		out, _ := json.MarshalIndent(info, "", "  ")
-		fmt.Println(string(out))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "ble-test-push error: %v\n", err)
-			os.Exit(1)
-		}
+		writeDiagOutput("ble-test-push", out, err, logFile)
+		return err
 	}
+	return nil
 }
 
 func buildTestPattern(w, h int) *image.RGBA {
